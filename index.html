@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8">
+  <title>Mapa Guatemala</title>
+  <style>
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+    }
+
+    #chartdiv {
+      width: 100%;
+      height: 100vh;
+    }
+  </style>
+
+  <!-- NUEVA FORMA OFICIAL DE amCharts 5 (2025) -->
+  <!-- <script type="importmap">
+  {
+    "imports": {
+      "am5/": "https://cdn.amcharts.com/lib/5/",
+      "am5map/": "https://cdn.amcharts.com/lib/5/map/",
+      "am5themes/": "https://cdn.amcharts.com/lib/5/themes/",
+      "am5geodata/": "https://cdn.amcharts.com/lib/5/geodata/"
+    }
+  }
+  </script> -->
+</head>
+
+<body>
+
+  <div id="chartdiv"></div>
+<!-- Resources -->
+<script src="https://cdn.amcharts.com/lib/5/index.js"></script>
+<script src="https://cdn.amcharts.com/lib/5/map.js"></script>
+<script src="https://cdn.amcharts.com/lib/5/themes/Animated.js"></script>
+<script src="https://cdn.amcharts.com/lib/5/geodata/usaLow.js"></script>
+<script type="module">
+    import guatemalaDepartamentos from "./Departamentos.json" with { type: "json" };
+    import guatemalaMunicipios from "./Municipios.json" with { type: "json" };
+
+  am5.ready(() => {
+      // Crear root
+      const root = am5.Root.new("chartdiv");
+      root._logo.dispose();
+      root.setThemes([am5themes_Animated.new(root)]);
+
+      const chart = root.container.children.push(
+        am5map.MapChart.new(root, {
+          panX: "translateX",
+          panY: "translateY",
+          wheelX: "zoomX",
+          wheelY: "zoomY",
+          projection: am5map.geoMercator(),
+          homeGeoPoint: { longitude: -90.5, latitude: 15.7 },
+          homeZoomLevel: 1
+        })
+      );
+
+      // === 1. Serie: Departamentos ===
+      const departamentosSeries = chart.series.push(
+        am5map.MapPolygonSeries.new(root, {
+          geoJSON: guatemalaDepartamentos
+        })
+      );
+
+      departamentosSeries.mapPolygons.template.setAll({
+        tooltipText: "{NAME_1}",
+        interactive: true,
+        fill: am5.color("#2e7d32"),
+        stroke: am5.color("#ffffff"),
+        strokeWidth: 1.5
+      });
+      departamentosSeries.mapPolygons.template.states.create("hover", {
+        fill: am5.color("#388e3c")
+      });
+
+      // === 2. Serie: Municipios (oculta al inicio) ===
+      const municipiosSeries = chart.series.push(
+        am5map.MapPolygonSeries.new(root, { visible: false })
+      );
+
+      municipiosSeries.mapPolygons.template.setAll({
+        tooltipText: "{NAME_2}",
+        interactive: true,
+        fill: am5.color("#2e7d32"),
+        stroke: am5.color("#ffffff"),
+        strokeWidth: 0.8
+      });
+      municipiosSeries.mapPolygons.template.states.create("hover", {
+        fill: am5.color("#4caf50")
+      });
+
+      // === 3. Serie: Municipio seleccionado (zoom total) ===
+      const municipioSeleccionadoSeries = chart.series.push(
+        am5map.MapPolygonSeries.new(root, { visible: false })
+      );
+
+      municipioSeleccionadoSeries.mapPolygons.template.setAll({
+        tooltipText: "{NAME_2}",
+        interactive: true,
+        fill: am5.color("#1b5e20"),
+        stroke: am5.color("#ffffff"),
+        strokeWidth: 2
+      });
+
+      // === Botón Regresar ===
+      const backContainer = chart.children.push(
+        am5.Container.new(root, {
+          x: am5.p100,
+          centerX: am5.p100,
+          dx: -20,
+          y: 20,
+          paddingTop: 12,
+          paddingRight: 18,
+          paddingBottom: 12,
+          paddingLeft: 18,
+          background: am5.RoundedRectangle.new(root, {
+            fill: am5.color(0xffffff),
+            fillOpacity: 0.9,
+            cornerRadiusTL: 30,
+            cornerRadiusTR: 30,
+            cornerRadiusBL: 30,
+            cornerRadiusBR: 30,
+            stroke: am5.color(0x000000),
+            strokeOpacity: 0.1
+          }),
+          visible: false,
+          cursorOverStyle: "pointer"
+        })
+      );
+
+      backContainer.children.push(
+        am5.Label.new(root, {
+          text: "Regresar",
+          fontSize: "1.2em",
+          fontWeight: "700",
+          centerY: am5.p50
+        })
+      );
+
+      // Variables de estado
+      let lastDepartamentoName = null;
+      let lastDepartamentoDataItem = null;
+
+      // === Click en Departamento → Mostrar Municipios ===
+      departamentosSeries.mapPolygons.template.events.on("click", (ev) => {
+        const dataItem = ev.target.dataItem;
+        const name = dataItem.dataContext.NAME_1;
+
+        lastDepartamentoName = name;
+        lastDepartamentoDataItem = dataItem;
+
+        const filtered = {
+          type: "FeatureCollection",
+          features: guatemalaMunicipios.features.filter(f => f.properties.NAME_1 === name)
+        };
+
+        const zoomAnim = departamentosSeries.zoomToDataItem(dataItem);
+        zoomAnim.events.on("stopped", () => {
+          municipiosSeries.set("geoJSON", filtered);
+          municipiosSeries.set("visible", true);
+          departamentosSeries.set("visible", false);
+          backContainer.set("visible", true);
+        });
+      });
+
+      // === Click en Municipio → Zoom al municipio seleccionado ===
+      municipiosSeries.mapPolygons.template.events.on("click", (ev) => {
+        const dataItem = ev.target.dataItem;
+        const municipioName = dataItem.dataContext.NAME_2;
+
+        const municipioUnico = {
+          type: "FeatureCollection",
+          features: guatemalaMunicipios.features.filter(f => f.properties.NAME_2 === municipioName)
+        };
+
+        const zoomAnim = municipiosSeries.zoomToDataItem(dataItem);
+        zoomAnim.events.on("stopped", () => {
+          municipioSeleccionadoSeries.set("geoJSON", municipioUnico);
+          municipioSeleccionadoSeries.set("visible", true);
+          municipiosSeries.set("visible", false);
+          backContainer.set("visible", true);
+        });
+      });
+
+      // === Botón Regresar - INTELIGENTE (3 niveles) ===
+      backContainer.events.on("click", () => {
+        if (municipioSeleccionadoSeries.get("visible")) {
+          // Estamos en nivel 3 → volver a nivel 2 (municipios)
+          municipioSeleccionadoSeries.set("visible", false);
+          municipiosSeries.set("visible", true);
+
+          // Opcional: volver al zoom del departamento
+          if (lastDepartamentoDataItem) {
+            departamentosSeries.zoomToDataItem(lastDepartamentoDataItem);
+          }
+        } 
+        else if (municipiosSeries.get("visible")) {
+          // Estamos en nivel 2 → volver a nivel 1 (departamentos)
+          chart.goHome();
+          municipiosSeries.set("visible", false);
+          municipioSeleccionadoSeries.set("visible", false);
+          departamentosSeries.set("visible", true);
+          backContainer.set("visible", false);
+        }
+      });
+
+      // Limpieza al salir (opcional, útil si recargas)
+      window.addEventListener("beforeunload", () => {
+        if (root) root.dispose();
+      });
+
+    }); // end am5.ready
+
+
+ 
+  </script>
+
+</body>
+
+</html>
